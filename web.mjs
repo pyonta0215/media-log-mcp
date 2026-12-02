@@ -11,7 +11,7 @@
 import express from "express";
 import { fileURLToPath } from "node:url";
 import { loadLocalConfig, createRuntime } from "./lib/runtime.mjs";
-import { MEDIA_TYPES, STATUSES, STATUS_LABELS } from "./lib/schema.mjs";
+import { MEDIA_TYPES, STATUSES, STATUS_LABELS, POSSESSIONS, POSSESSION_LABELS, HELD_POSSESSIONS } from "./lib/schema.mjs";
 
 loadLocalConfig();
 const { service, store } = createRuntime();
@@ -47,7 +47,7 @@ const route = (fn) => async (req, res) => {
   }
 };
 
-app.get("/api/meta", route(async () => ({ types: MEDIA_TYPES, statuses: STATUSES, statusLabels: STATUS_LABELS, store: store.describe })));
+app.get("/api/meta", route(async () => ({ types: MEDIA_TYPES, statuses: STATUSES, statusLabels: STATUS_LABELS, possessions: POSSESSIONS, possessionLabels: POSSESSION_LABELS, heldPossessions: HELD_POSSESSIONS, store: store.describe })));
 app.get("/api/media", route(async () => ({ records: await service.all() })));
 app.get("/api/discover", route((req) => service.discover({ type: req.query.type, query: String(req.query.query ?? ""), limit: 8 })));
 app.post("/api/media", route((req) => service.add(req.body)));

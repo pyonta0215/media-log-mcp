@@ -207,3 +207,30 @@ test("読み込みと保存の間に割り込まれたら、競合を検出し�
   assert.ok(recs.some((x) => x.title === "割り込み"), "割り込んだ登録が消えていない");
   assert.equal(recs.find((x) => x.id === "mv_0000000001").review, "競合後も残る");
 });
+
+test("possession（今持っているか）は status と別の値の組で、登録・更新・削除でき、ありえない組は弾く", async () => {
+  const r = await rt.service.add({ type: "book", title: "所持テスト", status: "done", possession: ["physical", "digital"] });
+  assert.deepEqual(r.record.possession, ["physical", "digital"]);
+  assert.equal(r.record.status, "done");
+  const u = await rt.service.update(r.record.id, { possession: ["gone", "digital"] }); // 紙は売ったが Kindle はある
+  assert.deepEqual(u.record.possession, ["gone", "digital"]);
+  assert.equal(u.record.status, "done"); // status は変わらない
+  const d = await rt.service.update(r.record.id, { possession: null });
+  assert.equal("possession" in d.record, false);
+  for (const bad of [["owned"], "physical", [], ["physical", "gone"], ["unknown", "digital"], ["digital", "digital"]]) {
+    await assert.rejects(rt.service.update(r.record.id, { possession: bad }), { name: "InputError" }, JSON.stringify(bad));
+  }
+  await assert.rejects(rt.service.add({ type: "book", title: "x", possession: ["sold"] }), { name: "InputError" });
+});
+
+test("search は possession のどれかを含むもので絞り込み、stats は値ごとに数える（両方持つものは両方に）", async () => {
+  await rt.service.update("bk_0000000001", { possession: ["physical", "digital"] });
+  await rt.service.add({ type: "book", title: "電子の本", possession: ["digital"] });
+  await rt.service.add({ type: "book", title: "売った本", possession: ["gone"] });
+  const held = await rt.service.search({ keyword: "", possession: ["physical", "digital"] });
+  assert.deepEqual(held.map((m) => m.title).sort(), ["HUNTER×HUNTER 39 (ジャンプコミックス)", "電子の本"].sort());
+  assert.deepEqual((await rt.service.search({ keyword: "", possession: ["gone"] })).map((m) => m.title), ["売った本"]);
+  assert.equal((await rt.service.search({ keyword: "", possession: [] })).length, 4); // 空は絞り込まない
+  const s = await rt.service.stats({});
+  assert.deepEqual(s.byPossession, { physical: 1, digital: 2, gone: 1, 未記録: 1 });
+});

@@ -52,3 +52,11 @@ test("登録・更新・削除が通り、入力ミスは400で返る", async ()
   assert.equal(del.status, 200);
   assert.equal(JSON.parse(readFileSync(path, "utf-8")).records.length, 1);
 });
+
+test("meta は所持の選択肢を返し、possession を PATCH で変えられる", async () => {
+  const meta = await (await fetch(`${base}/api/meta`)).json();
+  assert.ok(meta.possessions.includes("physical") && meta.possessionLabels.gone);
+  assert.deepEqual(meta.heldPossessions, ["physical", "digital"]);
+  const upd = await fetch(`${base}/api/media/mv_0000000001`, { method: "PATCH", headers: json, body: JSON.stringify({ possession: ["physical", "digital"] }) });
+  assert.deepEqual((await upd.json()).record.possession, ["physical", "digital"]);
+});

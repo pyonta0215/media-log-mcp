@@ -57,6 +57,8 @@
   .sub .dot{margin:0 6px}
   .st{font-size:11.5px;color:var(--ink2);white-space:nowrap;text-align:right}
   .st .rank{color:var(--warn);font-weight:700;margin-right:8px}
+  .st .pos{display:block;font-size:11px;color:var(--muted)}
+  .st .pos.held{color:var(--accent)}
   .more{margin:14px 0;text-align:center}
   .empty{padding:40px 0;color:var(--muted);text-align:center}
 
@@ -68,6 +70,10 @@
   .f label{font-size:11.5px;color:var(--muted);letter-spacing:.03em}
   .f input,.f select,.f textarea{border:1px solid var(--rule);border-radius:3px;padding:6px 9px;background:var(--surface);width:100%}
   .f textarea{min-height:110px;resize:vertical;line-height:1.7}
+  fieldset.poss{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px}
+  fieldset.poss legend{font-size:11.5px;color:var(--muted);letter-spacing:.03em;padding:0;margin-bottom:3px;width:100%}
+  fieldset.poss label{font-size:13px;display:flex;gap:5px;align-items:center;cursor:pointer}
+  fieldset.poss input{width:auto}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .actions{display:flex;gap:8px;justify-content:space-between;margin-top:6px}
   .actions .l{display:flex;gap:8px}
@@ -109,6 +115,7 @@
       <input class="search" id="q" type="search" placeholder="タイトル・作者で絞り込み" autocomplete="off">
       <div class="chips" id="typeChips"><span class="lbl">種別</span></div>
       <div class="chips" id="statusChips"><span class="lbl">状態</span></div>
+      <div class="chips" id="possessionChips"><span class="lbl">所持</span></div>
       <div class="chips">
         <span class="lbl">表示</span>
         <button class="chip" id="noImage" type="button" aria-pressed="false">画像なしのみ</button>
@@ -133,7 +140,7 @@
 const TYPE_LABELS = { book:"本", audiobook:"オーディオブック", movie:"映画", anime:"アニメ", drama:"ドラマ", variety:"バラエティ", game:"ゲーム" };
 const DISCOVERABLE = ["book","movie","anime","drama","variety"];
 const PAGE = 200;
-const S = { records: [], meta: null, type: "", status: "", q: "", noImage: false, noReview: false, sort: "date", shown: PAGE, selected: null, broken: new Set() };
+const S = { records: [], meta: null, type: "", status: "", possession: "", q: "", noImage: false, noReview: false, sort: "date", shown: PAGE, selected: null, broken: new Set() };
 const $ = (id) => document.getElementById(id);
 
 // ---- DOM を安全に組み立てる小道具(データは必ず textContent で入れる) ----
@@ -176,9 +183,18 @@ function filtered(ignore) {
   return S.records.filter((r) =>
     (ignore === "type" || !S.type || r.type === S.type) &&
     (ignore === "status" || !S.status || (S.status === "_none" ? !r.status : r.status === S.status)) &&
+    (ignore === "possession" || possessionMatch(r)) &&
     (!q || norm(`${r.title} ${r.creator ?? ""}`).includes(q)) &&
     (!S.noImage || !r.image || S.broken.has(r.id)) &&
     (!S.noReview || !r.review));
+}
+// 所持の絞り込み。_held は「今手元にある」（紙・電子）、_none は未記録
+function possessionMatch(r) {
+  if (!S.possession) return true;
+  const have = r.possession ?? [];
+  if (S.possession === "_held") return have.some((p) => S.meta.heldPossessions.includes(p));
+  if (S.possession === "_none") return !have.length;
+  return have.includes(S.possession);
 }
 const SORTS = {
   date: (a, b) => (b.date ?? "").localeCompare(a.date ?? ""),
@@ -199,6 +215,17 @@ function renderChips() {
     chip("すべて", !S.status, sum(byStatus), () => { S.status = ""; rerender(); }),
     ...S.meta.statuses.map((s) => chip(S.meta.statusLabels[s], S.status === s, byStatus[s] ?? 0, () => { S.status = s; rerender(); })),
     ...(byStatus._none ? [chip("未設定", S.status === "_none", byStatus._none, () => { S.status = "_none"; rerender(); })] : []));
+  const pool = filtered("possession");
+  // 紙と電子の両方を持つ記録は両方に数える
+  const byPos = {};
+  for (const r of pool) for (const p of r.possession ?? ["_none"]) byPos[p] = (byPos[p] ?? 0) + 1;
+  const held = pool.filter((r) => (r.possession ?? []).some((p) => S.meta.heldPossessions.includes(p))).length;
+  const pick = (v) => () => { S.possession = v; rerender(); };
+  $("possessionChips").replaceChildren(h("span", { class: "lbl" }, "所持"),
+    chip("すべて", !S.possession, pool.length, pick("")),
+    chip("手元にある", S.possession === "_held", held, pick("_held")),
+    ...S.meta.possessions.map((p) => chip(S.meta.possessionLabels[p], S.possession === p, byPos[p] ?? 0, pick(p))),
+    chip("未記録", S.possession === "_none", byPos._none ?? 0, pick("_none")));
 }
 const countBy = (arr, f) => arr.reduce((m, x) => ((m[f(x)] = (m[f(x)] ?? 0) + 1), m), {});
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
@@ -225,13 +252,15 @@ function renderList() {
         h("div", { class: "sub" }, TYPE_LABELS[r.type], r.creator ? [h("span", { class: "dot" }, "·"), r.creator] : null,
           r.date ? [h("span", { class: "dot" }, "·"), r.date] : null)),
       h("div", { class: "st" }, r.favoriteRank ? h("span", { class: "rank" }, `#${r.favoriteRank}`) : null,
-        r.status ? S.meta.statusLabels[r.status].split("・")[0] : "未設定"))));
+        r.status ? S.meta.statusLabels[r.status].split("・")[0] : "未設定",
+        r.possession ? h("span", { class: "pos" + (r.possession.some((p) => S.meta.heldPossessions.includes(p)) ? " held" : "") },
+          r.possession.map((p) => S.meta.possessionLabels[p]).join("・")) : null))));
   $("more").hidden = rows.length <= S.shown;
 }
 function rerender() { S.shown = PAGE; renderChips(); renderList(); }
 
 // ---- 詳細・編集 ----
-const FIELDS_MAIN = [["status","状態"],["date","日付"],["review","感想"],["favoriteRank","お気に入り順位"]];
+const FIELDS_MAIN = [["status","状態"],["possession","所持"],["date","日付"],["review","感想"],["favoriteRank","お気に入り順位"]];
 const FIELDS_MORE = [["title","タイトル"],["creator","作者・監督・開発元"],["dateLast","最終日"],["times","回数"],["url","URL"],["image","画像URL"],["platform","機種"],["venue","場所"],["hours","時間(h)"],["episodes","話数"],["progress","進捗(%)"],["source","出典"],["externalId","外部ID"]];
 const NUMERIC = new Set(["favoriteRank","times","hours","episodes","progress"]);
 
@@ -240,6 +269,12 @@ function field(key, label, value) {
   if (key === "status") {
     input = h("select", { name: key, id: `f_${key}` }, h("option", { value: "" }, "未設定"),
       ...S.meta.statuses.map((s) => h("option", { value: s, selected: value === s }, S.meta.statusLabels[s])));
+  } else if (key === "possession") {
+    // 紙と電子の両方を持つことがあるので複数選べる。何も選ばなければ未記録
+    const have = value ?? [];
+    return h("fieldset", { class: "f poss" }, h("legend", {}, label),
+      ...S.meta.possessions.map((p) => h("label", {},
+        h("input", { type: "checkbox", name: key, value: p, checked: have.includes(p) }), S.meta.possessionLabels[p])));
   } else if (key === "review") {
     input = h("textarea", { name: key, id: `f_${key}` });
     input.value = value ?? "";
@@ -253,6 +288,11 @@ function field(key, label, value) {
 function readForm(form, keys) {
   const out = {};
   for (const k of keys) {
+    if (k === "possession") {
+      const picked = [...form.querySelectorAll('input[name="possession"]:checked')].map((x) => x.value);
+      out[k] = picked.length ? picked : null;
+      continue;
+    }
     const v = form.elements[k].value.trim();
     out[k] = v === "" ? null : NUMERIC.has(k) ? Number(v) : v;
   }
@@ -286,7 +326,8 @@ function closePanel() { S.selected = null; $("layout").classList.add("closed"); 
 async function save(r, form) {
   const next = readForm(form, [...FIELDS_MAIN, ...FIELDS_MORE].map(([k]) => k));
   const patch = {};
-  for (const [k, v] of Object.entries(next)) if ((r[k] ?? null) !== v) patch[k] = v;
+  const same = (a, b) => (Array.isArray(a) || Array.isArray(b) ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null) : a === b);
+  for (const [k, v] of Object.entries(next)) if (!same(r[k] ?? null, v)) patch[k] = v;
   if (!Object.keys(patch).length) return toast("変更はありません");
   try {
     const { record } = await api(`/api/media/${encodeURIComponent(r.id)}`, { method: "PATCH", body: JSON.stringify(patch) });
