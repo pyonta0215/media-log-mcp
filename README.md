@@ -46,12 +46,12 @@
 
 `type` は `book` / `audiobook` / `movie` / `anime` / `drama` / `variety` / `game`。
 `status` は `done`（読了・鑑賞済）/ `doing`（進行中）/ `tried`（ちょい見・試遊）/ `owned`（所有・未消化）/ `want`（これから）/ `dropped`（途中でやめた）。
-`possession`（今持っているか。`status` とは別）は `physical`（紙・物理で持っている）/ `digital`（電子で持っている）/ `gone`（手放した）/ `borrowed`（借りた。図書館など）/ `unknown`（確かめたが不明）。項目が無いのは「未記録」。
+`possession`（今持っているか。`status` とは別）は値の組（配列）で、`physical`（紙・物理で持っている）/ `digital`（電子で持っている）/ `gone`（紙・物理は手放した）/ `borrowed`（借りた。図書館など）/ `unknown`（確かめたが不明）を入れる。紙と Kindle の両方なら `["physical","digital"]`、紙は売ったが Kindle はあるなら `["gone","digital"]`。`physical` と `gone`、`unknown` とほかの値は同時に使えない。項目が無いのは「未記録」。
 `status: owned` は「買ったがまだ読んでいない」の意味で、手元にあるかどうかは `possession` で見る。
 
 | ツール | 内容 | リモート |
 | --- | --- | --- |
-| `search_media(keyword, type?, status?, possession?, limit=20)` | タイトル・作者で検索（「これ読んだ?」「もう持ってる?」判定）。`possession` は配列で、`["physical","digital"]` なら今手元にあるもの。結果の `id` を編集・削除に使う | ○ |
+| `search_media(keyword, type?, status?, possession?, limit=20)` | タイトル・作者で検索（「これ読んだ?」「もう持ってる?」判定）。`possession` に渡した値のどれかを含む記録を返す（`["physical","digital"]` なら今手元にあるもの）。結果の `id` を編集・削除に使う | ○ |
 | `media_by_creator(creator, type?)` | 作者別の全件 | ○ |
 | `media_stats(type?, topCreators=10)` | 件数・種別・status・所持・作者・年の集計 | ○ |
 | `discover_media(type, query, limit=5)` | 外部DBから登録候補を探す（**登録はしない**） | — |
@@ -141,13 +141,15 @@ node scripts/migrate.mjs --from /tmp/legacy --out ./media.json --at 2026-09-25T0
 
 ### 所持（possession）をまとめて入れる・戻す
 
-`scripts/set-possession.mjs` で、条件か id の一覧に当てはまる記録へ `possession` を入れる。既に値がある記録は変えない（`--overwrite` で上書き）。`--apply` が無ければ件数を数えるだけで書き込まない。
+`scripts/set-possession.mjs` で、条件か id の一覧に当てはまる記録の `possession` に値を足す（上書きはしない。紙の本に `digital` を足すと `["physical","digital"]`）。今の値とぶつかる記録（`gone` に `physical`、`unknown` に何か）は変えない（`--overwrite` でぶつかる値を外して足す）。`--apply` が無ければ件数を数えるだけで書き込まない。
 
 ```bash
 # 試す（書き込まない）
-node scripts/set-possession.mjs --where status=owned,source=Kindle --value digital
+node scripts/set-possession.mjs --where source=Kindle --value digital
 # 書き込む。--log に変更の一覧、<log>.before.json に書き込む前の台帳全体を残す
-node scripts/set-possession.mjs --where status=owned,source=Kindle --value digital --apply --log ./possession-kindle.json
+node scripts/set-possession.mjs --where source=Kindle --value digital --apply --log ./possession-kindle.json
+# id の一覧（1行1件）で足す
+node scripts/set-possession.mjs --ids ./shelf-ids.txt --value physical --apply --log ./possession-shelf.json
 # 元に戻す（入れた値のままの記録だけ戻し、あとで直した記録には触らない）
 node scripts/set-possession.mjs --revert ./possession-kindle.json --apply
 ```
@@ -162,7 +164,7 @@ node scripts/set-possession.mjs --revert ./possession-kindle.json --apply
 | `type` / `title` | 必須。通称は `"ゼルダの伝説 ティアーズ オブ ザ キングダム (ティアキン)"` のように括弧で併記 |
 | `creator` | 著者・監督・開発元 |
 | `status` / `date` / `dateLast` / `times` / `review` / `favoriteRank` | 自分固有の情報。`date` は初めて読んだ・観た日（ISO 日付か `"2010頃"`、不明なら省略）、`dateLast` は最後の日、`times` は回数（省略は1回。再読・再視聴で増やす） |
-| `possession` | 今持っているか（`physical` / `digital` / `gone` / `borrowed` / `unknown`、未記録なら省略）。読んだかどうか（`status`）とは独立 |
+| `possession` | 今持っているか。値の組（例 `["physical","digital"]`）、未記録なら省略。読んだかどうか（`status`）とは独立 |
 | `url` / `image` / `externalId` | 外部の情報。画像は外部 URL をそのまま持つ |
 | `source` / `platform` / `venue` / `hours` / `episodes` / `progress` / `purchasedDate` | 種別固有・取り込み元 |
 | `createdAt` / `updatedAt` | 自動 |

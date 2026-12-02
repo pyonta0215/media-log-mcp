@@ -10,9 +10,9 @@ const statusSchema = z.enum(STATUSES);
 const statusHelp = Object.entries(STATUS_LABELS).map(([k, v]) => `${k}=${v}`).join(", ");
 const possessionSchema = z.enum(POSSESSIONS);
 const possessionHelp =
-  "今持っているか（status とは別）。" +
+  "今持っているか（status とは別）。値の組（配列）で、紙と電子の両方なら [\"physical\",\"digital\"]、紙は手放したが電子はあるなら [\"gone\",\"digital\"]。" +
   Object.entries(POSSESSION_LABELS).map(([k, v]) => `${k}=${v}`).join(", ") +
-  "。未記録は項目なし";
+  "。未記録は項目なし。physical と gone、unknown とほかの値は同時に使えない。update_media では組全体を置き換える";
 
 const json = (value) => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] });
 
@@ -38,12 +38,12 @@ export function createServer({ service, writable = false }) {
       title: "メディア記録検索",
       description:
         "タイトル・作者のキーワードでメディア記録(本・映画・アニメ・ゲーム等)を検索する（「これ読んだ/観た/やった?」「もう持ってる?」判定用）。type未指定なら全種別を横断。" +
-        "possession に [\"physical\",\"digital\"] を渡すと今手元にあるものだけ、[\"gone\"] で手放したものだけに絞れる。結果の id は update_media / delete_media に使える",
+        "possession に [\"physical\",\"digital\"] を渡すと今手元にあるものだけ、[\"gone\"] で紙を手放したものに絞れる。結果の id は update_media / delete_media に使える",
       inputSchema: {
         keyword: z.string(),
         type: typeSchema.optional(),
         status: statusSchema.optional().describe(statusHelp),
-        possession: z.array(possessionSchema).optional().describe(`${possessionHelp}。いずれかに当てはまるものを返す`),
+        possession: z.array(possessionSchema).optional().describe(`${possessionHelp}。ここに渡した値のどれかを含む記録を返す`),
         limit: z.number().default(20),
       },
     },
@@ -107,7 +107,7 @@ export function createServer({ service, writable = false }) {
         type: typeSchema,
         externalId: z.string().optional().describe("discover_media の候補の externalId"),
         status: statusSchema.optional().describe(statusHelp),
-        possession: possessionSchema.optional().describe(possessionHelp),
+        possession: z.array(possessionSchema).optional().describe(possessionHelp),
         date: z.string().optional().describe("読んだ/観た/遊んだ日。YYYY-MM-DD、分からなければ '2010頃' のような年表記"),
         review: z.string().optional(),
         favoriteRank: z.number().int().positive().optional(),
@@ -139,7 +139,7 @@ export function createServer({ service, writable = false }) {
         patch: z
           .object(Object.fromEntries(Object.entries(editableFields).map(([k, s]) => [k, s.nullable().optional()])))
           .strict()
-          .describe(`変更する項目だけを入れる。例: {\"status\":\"done\",\"review\":\"...\"} / {\"possession\":\"gone\"}。possession: ${possessionHelp}`),
+          .describe(`変更する項目だけを入れる。例: {\"status\":\"done\",\"review\":\"...\"} / {\"possession\":[\"gone\",\"digital\"]}。possession: ${possessionHelp}`),
       },
     },
     handle(({ id, patch }) => service.update(id, patch))

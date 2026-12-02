@@ -70,6 +70,10 @@
   .f label{font-size:11.5px;color:var(--muted);letter-spacing:.03em}
   .f input,.f select,.f textarea{border:1px solid var(--rule);border-radius:3px;padding:6px 9px;background:var(--surface);width:100%}
   .f textarea{min-height:110px;resize:vertical;line-height:1.7}
+  fieldset.poss{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px}
+  fieldset.poss legend{font-size:11.5px;color:var(--muted);letter-spacing:.03em;padding:0;margin-bottom:3px;width:100%}
+  fieldset.poss label{font-size:13px;display:flex;gap:5px;align-items:center;cursor:pointer}
+  fieldset.poss input{width:auto}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .actions{display:flex;gap:8px;justify-content:space-between;margin-top:6px}
   .actions .l{display:flex;gap:8px}
@@ -187,9 +191,10 @@ function filtered(ignore) {
 // 所持の絞り込み。_held は「今手元にある」（紙・電子）、_none は未記録
 function possessionMatch(r) {
   if (!S.possession) return true;
-  if (S.possession === "_held") return S.meta.heldPossessions.includes(r.possession);
-  if (S.possession === "_none") return !r.possession;
-  return r.possession === S.possession;
+  const have = r.possession ?? [];
+  if (S.possession === "_held") return have.some((p) => S.meta.heldPossessions.includes(p));
+  if (S.possession === "_none") return !have.length;
+  return have.includes(S.possession);
 }
 const SORTS = {
   date: (a, b) => (b.date ?? "").localeCompare(a.date ?? ""),
@@ -211,8 +216,10 @@ function renderChips() {
     ...S.meta.statuses.map((s) => chip(S.meta.statusLabels[s], S.status === s, byStatus[s] ?? 0, () => { S.status = s; rerender(); })),
     ...(byStatus._none ? [chip("未設定", S.status === "_none", byStatus._none, () => { S.status = "_none"; rerender(); })] : []));
   const pool = filtered("possession");
-  const byPos = countBy(pool, (r) => r.possession ?? "_none");
-  const held = pool.filter((r) => S.meta.heldPossessions.includes(r.possession)).length;
+  // 紙と電子の両方を持つ記録は両方に数える
+  const byPos = {};
+  for (const r of pool) for (const p of r.possession ?? ["_none"]) byPos[p] = (byPos[p] ?? 0) + 1;
+  const held = pool.filter((r) => (r.possession ?? []).some((p) => S.meta.heldPossessions.includes(p))).length;
   const pick = (v) => () => { S.possession = v; rerender(); };
   $("possessionChips").replaceChildren(h("span", { class: "lbl" }, "所持"),
     chip("すべて", !S.possession, pool.length, pick("")),
@@ -246,7 +253,8 @@ function renderList() {
           r.date ? [h("span", { class: "dot" }, "·"), r.date] : null)),
       h("div", { class: "st" }, r.favoriteRank ? h("span", { class: "rank" }, `#${r.favoriteRank}`) : null,
         r.status ? S.meta.statusLabels[r.status].split("・")[0] : "未設定",
-        r.possession ? h("span", { class: "pos" + (S.meta.heldPossessions.includes(r.possession) ? " held" : "") }, S.meta.possessionLabels[r.possession]) : null))));
+        r.possession ? h("span", { class: "pos" + (r.possession.some((p) => S.meta.heldPossessions.includes(p)) ? " held" : "") },
+          r.possession.map((p) => S.meta.possessionLabels[p]).join("・")) : null))));
   $("more").hidden = rows.length <= S.shown;
 }
 function rerender() { S.shown = PAGE; renderChips(); renderList(); }
@@ -262,8 +270,11 @@ function field(key, label, value) {
     input = h("select", { name: key, id: `f_${key}` }, h("option", { value: "" }, "未設定"),
       ...S.meta.statuses.map((s) => h("option", { value: s, selected: value === s }, S.meta.statusLabels[s])));
   } else if (key === "possession") {
-    input = h("select", { name: key, id: `f_${key}` }, h("option", { value: "" }, "未記録"),
-      ...S.meta.possessions.map((p) => h("option", { value: p, selected: value === p }, S.meta.possessionLabels[p])));
+    // 紙と電子の両方を持つことがあるので複数選べる。何も選ばなければ未記録
+    const have = value ?? [];
+    return h("fieldset", { class: "f poss" }, h("legend", {}, label),
+      ...S.meta.possessions.map((p) => h("label", {},
+        h("input", { type: "checkbox", name: key, value: p, checked: have.includes(p) }), S.meta.possessionLabels[p])));
   } else if (key === "review") {
     input = h("textarea", { name: key, id: `f_${key}` });
     input.value = value ?? "";
@@ -277,6 +288,11 @@ function field(key, label, value) {
 function readForm(form, keys) {
   const out = {};
   for (const k of keys) {
+    if (k === "possession") {
+      const picked = [...form.querySelectorAll('input[name="possession"]:checked')].map((x) => x.value);
+      out[k] = picked.length ? picked : null;
+      continue;
+    }
     const v = form.elements[k].value.trim();
     out[k] = v === "" ? null : NUMERIC.has(k) ? Number(v) : v;
   }
@@ -310,7 +326,8 @@ function closePanel() { S.selected = null; $("layout").classList.add("closed"); 
 async function save(r, form) {
   const next = readForm(form, [...FIELDS_MAIN, ...FIELDS_MORE].map(([k]) => k));
   const patch = {};
-  for (const [k, v] of Object.entries(next)) if ((r[k] ?? null) !== v) patch[k] = v;
+  const same = (a, b) => (Array.isArray(a) || Array.isArray(b) ? JSON.stringify(a ?? null) === JSON.stringify(b ?? null) : a === b);
+  for (const [k, v] of Object.entries(next)) if (!same(r[k] ?? null, v)) patch[k] = v;
   if (!Object.keys(patch).length) return toast("変更はありません");
   try {
     const { record } = await api(`/api/media/${encodeURIComponent(r.id)}`, { method: "PATCH", body: JSON.stringify(patch) });

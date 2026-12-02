@@ -1,9 +1,9 @@
-// 既存の記録に possession（今持っているか）をまとめて入れる。元に戻せる形で行う。
+// 既存の記録の possession（今持っているか）に値をまとめて足す。元に戻せる形で行う。
 //
 //   試す（書き込まない）:
-//     node scripts/set-possession.mjs --where status=owned,source=Kindle --value digital
+//     node scripts/set-possession.mjs --where source=Kindle --value digital
 //   書き込む（変更の記録と、書き込む前の台帳全体のコピーを --log に残す）:
-//     node scripts/set-possession.mjs --where status=owned,source=Kindle --value digital --apply --log ./possession-kindle.json
+//     node scripts/set-possession.mjs --where source=Kindle --value digital --apply --log ./possession-kindle.json
 //   id の一覧（1行1件）で指定する:
 //     node scripts/set-possession.mjs --ids ./shelf-ids.txt --value physical --apply --log ./possession-shelf.json
 //   元に戻す（記録した変更だけを戻す。その後に本人が直した記録には触らない）:
@@ -11,7 +11,8 @@
 //
 // 台帳は MEDIA_STORE（または --store）。保存は lib/repository.mjs と同じ ETag の条件付き書き込みで、
 // 途中で他所から更新されていたら最新を読み直してやり直す（黙って上書きしない）。
-// 既に possession がある記録は変えない（--overwrite で上書き）。
+// 値は上書きせずに足す（紙の本に digital を足すと ["physical","digital"]）。
+// 今の値とぶつかる記録（gone に physical、unknown に何か）は変えない（--overwrite でぶつかる値を外して足す）。
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { POSSESSIONS, recordSchema } from "../lib/schema.mjs";
@@ -30,7 +31,18 @@ export function parseWhere(s) {
   return out;
 }
 
-// 対象を選んで possession を入れた records と、変更の一覧を返す（純粋関数）
+// value を足したあとの組。足せないとき（今の値とぶつかる）は null。overwrite ならぶつかる値を外して足す
+export function addPossession(cur, value, overwrite = false) {
+  const base = cur ?? [];
+  if (base.includes(value)) return base;
+  const clash = (p) =>
+    p === "unknown" || value === "unknown" || (value === "physical" && p === "gone") || (value === "gone" && p === "physical");
+  if (base.some(clash) && !overwrite) return null;
+  return [...base.filter((p) => !clash(p)), value];
+}
+
+// 対象を選んで possession に value を足した records と、変更の一覧を返す（純粋関数）。
+// 紙と電子の両方を持つことがあるので、上書きではなく足す（["physical"] に digital を足すと ["physical","digital"]）
 export function planSet(records, { where, ids, value, overwrite = false, at }) {
   if (!POSSESSIONS.includes(value)) throw new Error(`--value は ${POSSESSIONS.join(" / ")} のどれか: ${value}`);
   const idSet = ids ? new Set(ids) : null;
@@ -41,19 +53,22 @@ export function planSet(records, { where, ids, value, overwrite = false, at }) {
   const skipped = [];
   const next = records.map((r) => {
     if (!matches(r)) return r;
-    if (r.possession === value) return r;
-    if (r.possession !== undefined && !overwrite) {
+    const after = addPossession(r.possession, value, overwrite);
+    if (after === r.possession) return r; // もう入っている
+    if (after === null) {
       skipped.push({ id: r.id, title: r.title, possession: r.possession });
       return r;
     }
-    changes.push({ id: r.id, title: r.title, before: r.possession ?? null });
-    return recordSchema.parse({ ...r, possession: value, updatedAt: at });
+    changes.push({ id: r.id, title: r.title, before: r.possession ?? null, after });
+    return recordSchema.parse({ ...r, possession: after, updatedAt: at });
   });
   const missing = idSet ? [...idSet].filter((id) => !records.some((r) => r.id === id)) : [];
   return { records: next, changes, skipped, missing };
 }
 
-// 記録した変更を戻す。今の値が入れた値のままのものだけ戻す（あとで本人が直したものは残す）
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+// 記録した変更を戻す。今の値が入れた直後のままのものだけ戻す（あとで本人が直したものは残す）
 export function planRevert(records, log, { at }) {
   const byId = new Map(log.changes.map((c) => [c.id, c]));
   const changes = [];
@@ -61,7 +76,7 @@ export function planRevert(records, log, { at }) {
   const next = records.map((r) => {
     const c = byId.get(r.id);
     if (!c) return r;
-    if (r.possession !== log.value) {
+    if (!same(r.possession, c.after)) {
       kept.push({ id: r.id, title: r.title, possession: r.possession ?? null });
       return r;
     }
@@ -118,9 +133,9 @@ async function main() {
     return planSet(records, { where, ids, value: values.value, overwrite: values.overwrite, at });
   });
 
-  console.error(`対象: ${result.changes.length}件 → possession=${values.value}`);
+  console.error(`対象: ${result.changes.length}件 → possession に ${values.value} を足す`);
   console.error(summary(result.changes));
-  if (result.skipped.length) console.error(`既に別の値があるので変えない: ${result.skipped.length}件（--overwrite で上書き）`);
+  if (result.skipped.length) console.error(`今の値とぶつかるので変えない: ${result.skipped.length}件（--overwrite でぶつかる値を外して足す）`);
   if (result.missing.length) console.error(`台帳に無い id: ${result.missing.join(", ")}`);
   if (!values.apply) {
     console.error("（試しただけ。書き込むには --apply --log <file>）");
