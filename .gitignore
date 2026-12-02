@@ -2,3 +2,5 @@ node_modules
 .aws-sam/
 dist/
 samconfig.toml
+# scripts/set-possession.mjs の変更記録と台帳のコピー（個人のデータ。公開リポジトリに入れない）
+possession-*.json

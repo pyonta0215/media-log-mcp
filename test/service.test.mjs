@@ -207,3 +207,28 @@ test("読み込みと保存の間に割り込まれたら、競合を検出し�
   assert.ok(recs.some((x) => x.title === "割り込み"), "割り込んだ登録が消えていない");
   assert.equal(recs.find((x) => x.id === "mv_0000000001").review, "競合後も残る");
 });
+
+test("possession（今持っているか）は status と別に登録・更新・削除でき、知らない値は弾く", async () => {
+  const r = await rt.service.add({ type: "book", title: "所持テスト", status: "done", possession: "physical" });
+  assert.equal(r.record.possession, "physical");
+  assert.equal(r.record.status, "done");
+  const u = await rt.service.update(r.record.id, { possession: "gone" });
+  assert.equal(u.record.possession, "gone");
+  assert.equal(u.record.status, "done"); // status は変わらない
+  const d = await rt.service.update(r.record.id, { possession: null });
+  assert.equal("possession" in d.record, false);
+  await assert.rejects(rt.service.update(r.record.id, { possession: "owned" }), { name: "InputError" });
+  await assert.rejects(rt.service.add({ type: "book", title: "x", possession: "sold" }), { name: "InputError" });
+});
+
+test("search は possession で絞り込め、配列なら「いずれか」で、stats は所持の内訳を返す", async () => {
+  await rt.service.update("bk_0000000001", { possession: "physical" });
+  await rt.service.add({ type: "book", title: "電子の本", possession: "digital" });
+  await rt.service.add({ type: "book", title: "売った本", possession: "gone" });
+  const held = await rt.service.search({ keyword: "", possession: ["physical", "digital"] });
+  assert.deepEqual(held.map((m) => m.title).sort(), ["HUNTER×HUNTER 39 (ジャンプコミックス)", "電子の本"].sort());
+  assert.deepEqual((await rt.service.search({ keyword: "", possession: "gone" })).map((m) => m.title), ["売った本"]);
+  assert.equal((await rt.service.search({ keyword: "", possession: [] })).length, 4); // 空は絞り込まない
+  const s = await rt.service.stats({});
+  assert.deepEqual(s.byPossession, { physical: 1, digital: 1, gone: 1, 未記録: 1 });
+});

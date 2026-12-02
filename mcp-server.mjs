@@ -3,11 +3,16 @@
 // 業務ロジックは lib/service.mjs にあり、ここは引数の定義と結果の整形だけを行う。
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { MEDIA_TYPES, STATUSES, STATUS_LABELS, editableFields } from "./lib/schema.mjs";
+import { MEDIA_TYPES, STATUSES, STATUS_LABELS, POSSESSIONS, POSSESSION_LABELS, editableFields } from "./lib/schema.mjs";
 
 const typeSchema = z.enum(MEDIA_TYPES);
 const statusSchema = z.enum(STATUSES);
 const statusHelp = Object.entries(STATUS_LABELS).map(([k, v]) => `${k}=${v}`).join(", ");
+const possessionSchema = z.enum(POSSESSIONS);
+const possessionHelp =
+  "今持っているか（status とは別）。" +
+  Object.entries(POSSESSION_LABELS).map(([k, v]) => `${k}=${v}`).join(", ") +
+  "。未記録は項目なし";
 
 const json = (value) => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] });
 
@@ -32,11 +37,13 @@ export function createServer({ service, writable = false }) {
     {
       title: "メディア記録検索",
       description:
-        "タイトル・作者のキーワードでメディア記録(本・映画・アニメ・ゲーム等)を検索する（「これ読んだ/観た/やった?」判定用）。type未指定なら全種別を横断。結果の id は update_media / delete_media に使える",
+        "タイトル・作者のキーワードでメディア記録(本・映画・アニメ・ゲーム等)を検索する（「これ読んだ/観た/やった?」「もう持ってる?」判定用）。type未指定なら全種別を横断。" +
+        "possession に [\"physical\",\"digital\"] を渡すと今手元にあるものだけ、[\"gone\"] で手放したものだけに絞れる。結果の id は update_media / delete_media に使える",
       inputSchema: {
         keyword: z.string(),
         type: typeSchema.optional(),
         status: statusSchema.optional().describe(statusHelp),
+        possession: z.array(possessionSchema).optional().describe(`${possessionHelp}。いずれかに当てはまるものを返す`),
         limit: z.number().default(20),
       },
     },
@@ -64,7 +71,7 @@ export function createServer({ service, writable = false }) {
     {
       title: "メディア統計",
       description:
-        "メディア記録の総件数・種別内訳・status内訳・感想を書いた数・作者別トップN・年別件数を集計する。type指定でその種別のみ集計",
+        "メディア記録の総件数・種別内訳・status内訳・所持(possession)内訳・感想を書いた数・作者別トップN・年別件数を集計する。type指定でその種別のみ集計",
       inputSchema: { type: typeSchema.optional(), topCreators: z.number().default(10) },
     },
     handle((args) => service.stats(args))
@@ -94,12 +101,13 @@ export function createServer({ service, writable = false }) {
     {
       title: "メディア記録の登録",
       description:
-        "台帳に1件登録する。discover_media の externalId を渡すとタイトル・作者・URL・画像が自動で埋まるので、本人固有の status / date / review / favoriteRank だけ指定すればよい。" +
+        "台帳に1件登録する。discover_media の externalId を渡すとタイトル・作者・URL・画像が自動で埋まるので、本人固有の status / possession / date / review / favoriteRank だけ指定すればよい。" +
         "externalId が無い場合は title 必須。同じ作品が既にあれば登録せず既存の記録を返すので、その場合は update_media で更新すること",
       inputSchema: {
         type: typeSchema,
         externalId: z.string().optional().describe("discover_media の候補の externalId"),
         status: statusSchema.optional().describe(statusHelp),
+        possession: possessionSchema.optional().describe(possessionHelp),
         date: z.string().optional().describe("読んだ/観た/遊んだ日。YYYY-MM-DD、分からなければ '2010頃' のような年表記"),
         review: z.string().optional(),
         favoriteRank: z.number().int().positive().optional(),
@@ -131,7 +139,7 @@ export function createServer({ service, writable = false }) {
         patch: z
           .object(Object.fromEntries(Object.entries(editableFields).map(([k, s]) => [k, s.nullable().optional()])))
           .strict()
-          .describe("変更する項目だけを入れる。例: {\"status\":\"done\",\"review\":\"...\"}"),
+          .describe(`変更する項目だけを入れる。例: {\"status\":\"done\",\"review\":\"...\"} / {\"possession\":\"gone\"}。possession: ${possessionHelp}`),
       },
     },
     handle(({ id, patch }) => service.update(id, patch))
